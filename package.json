@@ -10,7 +10,7 @@
     "typecheck": "npm run typecheck --workspace web"
   },
   "engines": {
-    "node": ">=20.9.0"
+    "node": ">=22.22.2"
   }
 }
 
