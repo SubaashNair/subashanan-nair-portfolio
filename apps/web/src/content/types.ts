@@ -153,4 +153,5 @@ export interface ExperimentRecord {
   description: string;
   tile: number; // index for mixedTile
   private?: boolean; // repository is private on GitHub, so it is shown without a link
+  url?: string; // link target when the project is not a GitHub repository
 }

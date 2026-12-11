@@ -1,6 +1,6 @@
 import { Tile } from "@/components/tiles/tile";
 import { mixedTile } from "@/components/tiles/tile-geometry";
-import { EXPERIMENT_CATEGORIES, experimentUrl } from "@/content/experiments";
+import { EXPERIMENT_CATEGORIES, experimentLink } from "@/content/experiments";
 import type { ExperimentRecord } from "@/content/types";
 
 export function ToolItem({ experiment }: { experiment: ExperimentRecord }) {
@@ -9,7 +9,7 @@ export function ToolItem({ experiment }: { experiment: ExperimentRecord }) {
     <li className="tool">
       <Tile spec={mixedTile(experiment.tile)} />
       <div>
-        <h3>{experiment.private ? experiment.name : <a href={experimentUrl(experiment.name)}>{experiment.name}</a>}</h3>
+        <h3>{experiment.private ? experiment.name : <a href={experimentLink(experiment)}>{experiment.name}</a>}</h3>
         <div className="lang">{experiment.language}, {category}{experiment.private && ", private repository"}</div>
         <p>{experiment.description}</p>
       </div>
