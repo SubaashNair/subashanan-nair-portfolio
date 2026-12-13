@@ -12,7 +12,7 @@ export const experimentUrl = (name: string): string => `https://github.com/Subaa
 export const experimentLink = (e: ExperimentRecord): string => e.url ?? experimentUrl(e.name);
 
 export const experiments: readonly ExperimentRecord[] = [
-  { name: "documentation-mcp-server", category: "agents", language: "JavaScript", tile: 5, description: "An MCP server that gives coding agents up-to-date documentation for popular libraries." },
+  { name: "documentation-mcp-server", category: "agents", language: "JavaScript", tile: 5, description: "An Express REST API and web UI for up-to-date documentation of popular libraries, with search and scheduled updates." },
   { name: "matomari", private: true, category: "agents", language: "macOS", tile: 6, description: "A native file explorer with an agent inside, and an importance score for every file built from how you actually use it." },
   { name: "exam_monitor_swift", category: "apps", language: "Rust", tile: 7, description: "Local network exam proctoring: the proctor sees every student's screen live and students join with a class code, with no accounts or internet. A Tauri and Rust app for Windows, macOS and Linux." },
   { name: "CU5_project_dashboard", private: true, category: "apps", language: "Python", tile: 8, description: "Monitors student repositories with GitHub activity, file evidence and requirement-based completion estimates." },
