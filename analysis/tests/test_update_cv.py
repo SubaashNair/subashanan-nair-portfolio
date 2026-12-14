@@ -8,11 +8,12 @@ import fitz
 import pytest
 
 from tools.update_cv import (
-    AGENT_TRIO, CERT_ANCHOR, EDUCATION_NEW, EDUCATION_OLD, FORECAST_TECH_NEW, FORECAST_TECH_OLD, KAGGLE_CERT, LAST_ENTRY, LIBRARIES, LINE_PITCH, LLM_BULLET,
-    LLM_HEAD, LLM_TECH_NEW, ML_AI, ML_AI_NEW, NEW_ENTRIES, PAGE_FLOOR, PAGE_ONE_STEPS, PULSE_BULLET, PULSE_BULLET_CURRENT, PULSE_TECH_NEW, QWEN, QWEN_BULLET,
-    QWEN_LABEL, QWEN_LINES, QWEN_NAME, QWEN_TECH, REPO_DIR, RIGHT_EDGE, SKILL_ROWS, SUMMARY_NEW, SUMMARY_OLD, SUMMARY_TAIL, TEXT_EDGE, Entry, Spacing, add_entry,
-    bullet_lines, change, choose, delete_last_line, entry, forecast_text, in_reading_order, line_numbers, line_text, llm_text, lowest, main, page_spans,
-    plan_page_one, pulse_text, put_in_reading_order, regions, replace_bullet, replace_span, shift_down, span_lines, spacing, summary_text, text_lines, wrap,
+    AGENT_TRIO, CERT_ANCHOR, EDUCATION_NEW, EDUCATION_OLD, FORECAST_TECH_NEW, FORECAST_TECH_OLD, KAGGLE_CERT, LAST_ENTRY, LIBRARIES, LIBRARIES_BEFORE,
+    LIBRARIES_BULLET, LINE_GAP, LINE_PITCH, LLM_BULLET, LLM_HEAD, LLM_TECH_NEW, ML_AI, ML_AI_NEW, NBSP, NETWORKX, NEW_ENTRIES, PAGE_FLOOR, PAGE_ONE_STEPS, PULSE_BULLET,
+    PULSE_BULLET_CURRENT, PULSE_TECH_NEW, QWEN, QWEN_BULLET, QWEN_LABEL, QWEN_LINES, QWEN_NAME, QWEN_TECH, REPO_DIR, RIGHT_EDGE, SKILL_ROWS, SUMMARY_NEW,
+    SUMMARY_OLD, SUMMARY_TAIL, TEXT_EDGE, Entry, Spacing, add_entry, bullet_at, bullet_lines, change, choose, delete_last_line, entry, forecast_text,
+    in_reading_order, insert_span, line_numbers, line_text, llm_text, lowest, main, page_spans, plan_page_one, pulse_text, put_in_reading_order, regions, replace_bullet,
+    replace_span, shift_down, span_lines, spacing, style_of, summary_text, text_lines, wrap,
 )
 
 RESULTS = {
@@ -76,6 +77,19 @@ def test_the_interval_wording_is_skipped_unless_both_changes_are_reductions() ->
 def test_wrap_respects_each_line_width_and_the_line_count() -> None:
     assert wrap("aa bb cc dd", chars, [5, 5]) == ["aa bb", "cc dd"]
     assert wrap("aa bb cc dd", chars, [5]) is None
+
+
+def test_wrap_keeps_words_joined_by_a_no_break_space_together_and_writes_a_plain_space() -> None:
+    assert wrap(f"aa bb cc{NBSP}dd", chars, [8, 8]) == ["aa bb", "cc dd"]
+    assert wrap(f"aa bb{NBSP}cc", chars, [5, 5]) == ["aa", "bb cc"]
+    assert wrap(f"aa{NBSP}bb{NBSP}cc", chars, [5, 5]) is None  # too wide for any line, so it does not fit
+
+
+def test_a_bullet_is_not_taken_for_the_first_lines_of_a_longer_one() -> None:
+    rows = [(100.0, "Heading | Label"), (112.0, "Tech"), (125.5, "•  aa bb"), (138.25, "cc dd"), (151.0, "ee"), (168.25, "NEXT")]
+    assert bullet_at(rows, 2, ("aa bb cc dd ee",))
+    assert not bullet_at(rows, 2, ("aa bb cc dd",))  # ends where a line of the same bullet follows
+    assert bullet_at([*rows[:4], (151.0, "•  ee")], 2, ("aa bb cc dd",))  # a new bullet follows
 
 
 def test_choose_falls_back_to_a_shorter_wording_then_fails() -> None:
@@ -352,6 +366,88 @@ def test_scattered_qwen_parts_stop_the_tool(tmp_path: Path, heading: float, tech
     doc.close()
 
 
+def libraries_parts(page: fitz.Page, parts: dict[str, Entry], at: tuple[float, float, float] = (500.0, 512.0, 525.5)) -> None:
+    """Each of the heading, tech line and bullet named in `parts`, in that entry's wording, as one entry's lines at `at`."""
+    if "heading" in parts:
+        write_line(page, at[0], [(parts["heading"].name, "hebo"), ("  |  ", "helv"), (parts["heading"].label, "heit")])
+    if "tech line" in parts:
+        write_line(page, at[1], [(parts["tech line"].tech, "heit")])
+    if "bullet" in parts:
+        first, *rest = choose(parts["bullet"].bullet, helv, [TEXT_EDGE - BULLET_X] * parts["bullet"].lines)
+        write_line(page, at[2], [("•  ", "helv"), (first, "helv")])
+        for i, line in enumerate(rest, 1):
+            write_line(page, at[2] + i * 12.75, [(line, "helv")], x=BULLET_X)
+
+
+OLD, NEW = LIBRARIES_BEFORE, LIBRARIES
+
+
+@pytest.mark.parametrize(
+    ("parts", "message"),
+    [
+        ({"heading": OLD, "tech line": OLD}, f"only part of the {OLD.name} entry \\(found the heading, tech line; missing the bullet\\)"),
+        ({"tech line": OLD, "bullet": OLD}, f"only part of the {OLD.name} entry \\(found the tech line, bullet; missing the heading\\)"),
+        ({"heading": NEW, "tech line": OLD, "bullet": OLD}, f"only part of the {NEW.name} entry \\(found the heading; missing the tech line, bullet\\)"),
+        ({"heading": OLD, "tech line": NEW, "bullet": OLD}, f"only part of the {NEW.name} entry \\(found the tech line; missing the heading, bullet\\)"),
+        ({"heading": OLD, "tech line": OLD, "bullet": NEW}, f"only part of the {NEW.name} entry \\(found the bullet; missing the heading, tech line\\)"),
+        ({"heading": OLD, "tech line": NEW, "bullet": NEW}, f"only part of the {NEW.name} entry \\(found the tech line, bullet; missing the heading\\)"),
+        ({"heading": NEW, "tech line": NEW}, f"only part of the {NEW.name} entry \\(found the heading, tech line; missing the bullet\\)"),
+    ],
+    ids=["old without bullet", "old without heading", "new heading on old", "new tech line on old", "new bullet on old", "old heading on new", "new without bullet"],
+)
+def test_a_partial_or_mixed_libraries_entry_stops_the_tool(tmp_path: Path, parts: dict[str, Entry], message: str) -> None:
+    doc = fitz.open()
+    libraries_parts(doc.new_page(), parts)
+    doc = reopened(doc, tmp_path / "cv.pdf")
+    with pytest.raises(SystemExit, match=message):
+        add_entry(doc[0], LIBRARIES, QWEN_NAME, fitz)
+    doc.close()
+
+
+@pytest.mark.parametrize("e", [OLD, NEW], ids=["old", "new"])
+@pytest.mark.parametrize(
+    "at", [(300.0, 500.0, 700.0), (500.0, 530.0, 543.5), (500.0, 512.0, 400.0)], ids=["far apart", "tech line too far below", "bullet above"],
+)
+def test_scattered_libraries_parts_stop_the_tool(tmp_path: Path, e: Entry, at: tuple[float, float, float]) -> None:
+    doc = fitz.open()
+    libraries_parts(doc.new_page(), dict.fromkeys(("heading", "tech line", "bullet"), e), at)
+    doc = reopened(doc, tmp_path / "cv.pdf")
+    with pytest.raises(SystemExit, match=f"The {re.escape(e.name)} entry's heading, tech line and bullet are on the page but are not one entry"):
+        add_entry(doc[0], LIBRARIES, QWEN_NAME, fitz)
+    doc.close()
+
+
+def test_both_libraries_wordings_on_one_page_stop_the_tool(tmp_path: Path) -> None:
+    doc = fitz.open()
+    page = doc.new_page()
+    libraries_parts(page, dict.fromkeys(("heading", "tech line", "bullet"), OLD), (300.0, 312.0, 325.5))
+    libraries_parts(page, dict.fromkeys(("heading", "tech line", "bullet"), NEW))
+    doc = reopened(doc, tmp_path / "cv.pdf")
+    with pytest.raises(SystemExit, match=f"the {NEW.name} entry in more than one wording \\({NEW.name} \\| {NEW.label}, {OLD.name} \\| {OLD.label}\\)"):
+        add_entry(doc[0], LIBRARIES, QWEN_NAME, fitz)
+    doc.close()
+
+
+@pytest.mark.parametrize("e", [OLD, NEW], ids=["old", "new"])
+def test_a_second_libraries_heading_stops_the_tool(tmp_path: Path, e: Entry) -> None:
+    doc = fitz.open()
+    page = doc.new_page()
+    libraries_parts(page, dict.fromkeys(("heading", "tech line", "bullet"), e))
+    libraries_parts(page, {"heading": e}, (650.0, 0.0, 0.0))
+    doc = reopened(doc, tmp_path / "cv.pdf")
+    with pytest.raises(SystemExit, match=f"the {e.name} entry's heading more than once \\(2 copies of the heading\\)"):
+        add_entry(doc[0], LIBRARIES, QWEN_NAME, fitz)
+    doc.close()
+
+
+def test_a_whole_new_libraries_entry_is_found_and_left_as_it_is(tmp_path: Path) -> None:
+    doc = fitz.open()
+    libraries_parts(doc.new_page(), dict.fromkeys(("heading", "tech line", "bullet"), NEW))
+    doc = reopened(doc, tmp_path / "cv.pdf")
+    assert add_entry(doc[0], LIBRARIES, QWEN_NAME, fitz)  # would stop, finding no PATTERN_ENTRY, if it tried to add or rewrite it
+    doc.close()
+
+
 def moved(rect: fitz.Rect, dy: float) -> tuple[float, ...]:
     return tuple(round(v, 2) for v in rect + (0, dy, 0, dy))
 
@@ -439,14 +535,37 @@ def test_the_new_page_one_wording_is_the_checked_wording() -> None:
         assert "Kaggle" not in text and "—" not in text
 
 
+OLD_LIBRARIES_BULLET = (
+    "optimrl: critic free GRPO reinforcement learning with group relative advantages, clipped policy updates and KL regularisation. "
+    "StatClean and outlier-cleaner: statistical outlier detection."
+)
+APPROVED_NETWORKX = "Merged documentation contribution to NetworkX (minimum_cut sink-reachability partition), PR #9074."
+LIBRARIES_CANDIDATES = (  # as written on the page, preferred first
+    f"{OLD_LIBRARIES_BULLET} marimo-ipynb: read-only Jupyter notebook previews for marimo. {APPROVED_NETWORKX}",
+    f"{OLD_LIBRARIES_BULLET} marimo-ipynb: read-only notebook previews for marimo. {APPROVED_NETWORKX}",
+    f"{OLD_LIBRARIES_BULLET} {APPROVED_NETWORKX}",
+)
+
+
+def plain(text: str) -> str:
+    return text.replace(NBSP, " ")
+
+
 def test_the_new_project_entries_are_the_checked_wording() -> None:
-    assert (LIBRARIES.name, LIBRARIES.label, LIBRARIES.tech) == ("Open Source ML Libraries", "PyPI", "Python, PyTorch, NumPy, SciPy, GitHub Actions")
-    assert LIBRARIES.previous_tech == ("Python, PyTorch, scikit-learn, SHAP, GitHub Actions",)
-    assert LIBRARIES.bullet == (  # every candidate names only libraries whose stack the tech line lists
-        "optimrl: critic free GRPO reinforcement learning with group relative advantages, clipped policy updates and KL regularisation. "
-        "StatClean and outlier-cleaner: statistical outlier detection.",
+    assert (LIBRARIES.name, LIBRARIES.label, LIBRARIES.tech) == (
+        "Open Source Libraries", "PyPI and NetworkX", "Python, PyTorch, NumPy, SciPy, NetworkX, marimo, GitHub Actions",
     )
+    assert tuple(plain(text) for text in LIBRARIES.bullet) == LIBRARIES_CANDIDATES and LIBRARIES.lines == 4
+    assert NETWORKX == APPROVED_NETWORKX and all(APPROVED_NETWORKX in plain(text) for text in LIBRARIES.bullet)  # the approved sentence, unchanged
+    assert LIBRARIES.previous_tech == () and LIBRARIES.previous == (LIBRARIES_BEFORE,)
+    # The committed CV's entry, with the tech line of an earlier run before it, is recognised and rewritten.
+    assert (LIBRARIES_BEFORE.name, LIBRARIES_BEFORE.label, LIBRARIES_BEFORE.tech) == ("Open Source ML Libraries", "PyPI", "Python, PyTorch, NumPy, SciPy, GitHub Actions")
+    assert LIBRARIES_BEFORE.bullet == (LIBRARIES_BULLET,) == (OLD_LIBRARIES_BULLET,) and LIBRARIES_BEFORE.lines == 2
+    assert LIBRARIES_BEFORE.previous_tech == ("Python, PyTorch, scikit-learn, SHAP, GitHub Actions",)
+    # Every candidate names only libraries whose stack the tech line lists.
     assert all(name not in text for text in (LIBRARIES.tech, *LIBRARIES.bullet) for name in ("scikit-learn", "SHAP", "ml-review"))
+    for text in (LIBRARIES.label, LIBRARIES.tech, *LIBRARIES.bullet):
+        assert "\u2014" not in text and "Kaggle" not in text
     assert (AGENT_TRIO.name, AGENT_TRIO.label, AGENT_TRIO.tech) == ("Agent Trio, AI Event Planner", "Hackathon", "Next.js, TypeScript, Zod, LLM agents, Vercel")
     assert AGENT_TRIO.bullet == (
         "Three LLM agents plan an event, build its schedule, budget and checklist, and critique it; code checks override the models on budget totals, "
@@ -478,10 +597,20 @@ def test_each_page_one_wording_fits_its_lines_in_real_text_widths() -> None:
 def test_each_new_entry_bullet_fits_its_lines_in_real_text_widths() -> None:
     width = TEXT_EDGE - BULLET_X
     libraries = choose(LIBRARIES.bullet, helv, [width] * LIBRARIES.lines)
-    assert len(libraries) == 2 and fits(libraries, BULLET_X)
+    assert " ".join(libraries) == LIBRARIES_CANDIDATES[0] and len(libraries) == 4 and fits(libraries, BULLET_X)  # the preferred wording
+    assert libraries[-1] == "PR #9074."  # the pull request number stays beside "PR"
+    each = [choose((text,), helv, [width] * LIBRARIES.lines) for text in LIBRARIES.bullet]
+    assert [len(lines) for lines in each] == [4, 3, 3] and all(fits(lines, BULLET_X) for lines in each)
+    assert [" ".join(lines) for lines in each] == list(LIBRARIES_CANDIDATES)
+    # With fewer lines, choose falls back in order: three lines take the shorter marimo-ipynb wording, two none of them.
+    assert " ".join(choose(LIBRARIES.bullet, helv, [width] * 3)) == LIBRARIES_CANDIDATES[1]
+    with pytest.raises(SystemExit, match="shorten"):
+        choose(LIBRARIES.bullet, helv, [width] * 2)
+    old = choose(LIBRARIES_BEFORE.bullet, helv, [width] * LIBRARIES_BEFORE.lines)
+    assert len(old) == 2 and fits(old, BULLET_X)
     agent = choose(AGENT_TRIO.bullet, helv, [width] * AGENT_TRIO.lines)
     assert len(agent) == 2 and fits(agent, BULLET_X)
-    for tech in (LIBRARIES.tech, *LIBRARIES.previous_tech, AGENT_TRIO.tech):
+    for tech in (LIBRARIES.tech, LIBRARIES_BEFORE.tech, *LIBRARIES_BEFORE.previous_tech, AGENT_TRIO.tech):
         assert 42.75 + fitz.get_text_length(tech, fontname="heit", fontsize=8.5) <= TEXT_EDGE
 
 
@@ -661,8 +790,9 @@ def test_the_tool_makes_the_profile_fixes_to_the_original_cv(tmp_path: Path) -> 
     libraries_heading = new.pop(len(unmoved) + 1)
     new.pop(len(unmoved))
     shifts = [round(b - a, 2) for a, b in zip(old, new, strict=True)]
-    assert shifts == [0] * len(unmoved) + [111.0] * len(moved)  # two entries with two line bullets, 55.5 each
-    assert round(new[len(unmoved)] - libraries_heading, 2) == round(old[len(unmoved)] - old[len(unmoved) - 1], 2)  # both have two line bullets
+    assert shifts == [0] * len(unmoved) + [136.5] * len(moved)  # Qwen with a two line bullet (55.5), libraries with a four line one (81)
+    # The libraries entry is two bullet lines taller than Documentation MCP Server, which has a two line bullet.
+    assert round(new[len(unmoved)] - libraries_heading, 2) == round(old[len(unmoved)] - old[len(unmoved) - 1] + 2 * LINE_PITCH, 2)
 
     with fitz.open(tmp_path / "once.pdf") as doc, fitz.open(ORIGINAL_CV) as original, fitz.open(tmp_path / "twice.pdf") as again:
         assert len(doc) == 2 and len(again) == 2
@@ -685,35 +815,208 @@ def test_the_tool_leaves_the_repo_cv_as_it_is(tmp_path: Path) -> None:
         assert all(reads_top_to_bottom(page) for page in doc)
 
 
-def with_libraries_tech(monkeypatch: pytest.MonkeyPatch, tech: str) -> None:
-    """Make the tool write `tech` as the libraries entry's tech line, as an earlier version of it did."""
+def with_libraries(monkeypatch: pytest.MonkeyPatch, libraries: Entry) -> None:
+    """Make the tool add `libraries` in place of LIBRARIES, and Agent Trio after it, as an earlier version of it did."""
     import tools.update_cv as tool
 
-    old = replace(LIBRARIES, tech=tech, previous_tech=())
-    monkeypatch.setattr(tool, "NEW_ENTRIES", tuple((old if e is LIBRARIES else e, after, optional) for e, after, optional in NEW_ENTRIES))
+    monkeypatch.setattr(tool, "NEW_ENTRIES", tuple(
+        (libraries if e is LIBRARIES else e, libraries.name if after == LIBRARIES.name else after, optional) for e, after, optional in NEW_ENTRIES
+    ))
 
 
-def test_the_tool_rewrites_an_earlier_runs_libraries_tech_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+EARLIER_LIBRARIES = {  # the libraries entry as earlier versions of the tool wrote it
+    "committed": replace(LIBRARIES_BEFORE, previous_tech=()),
+    "earlier tech line": replace(LIBRARIES_BEFORE, tech=LIBRARIES_BEFORE.previous_tech[0], previous_tech=()),
+}
+
+
+def embedded(page: fitz.Page) -> set[str]:
+    return {font[3] for font in page.get_fonts() if font[1] != "n/a"}
+
+
+@pytest.mark.parametrize("state", EARLIER_LIBRARIES)
+def test_the_tool_rewrites_an_earlier_libraries_entry_to_the_fresh_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str) -> None:
+    old = EARLIER_LIBRARIES[state]
     with monkeypatch.context() as patch:
-        with_libraries_tech(patch, LIBRARIES.previous_tech[0])
+        with_libraries(patch, old)
         run(Path(shutil.copy(ORIGINAL_CV, tmp_path / "cv.pdf")), tmp_path / "earlier.pdf")
     earlier = page_texts(tmp_path / "earlier.pdf")
-    assert LIBRARIES.previous_tech[0] in earlier[1] and LIBRARIES.tech not in earlier[1]
+    assert entry_text(old) in earlier[1] and LIBRARIES.name not in earlier[1]
     run(tmp_path / "earlier.pdf", tmp_path / "once.pdf")
     run(tmp_path / "once.pdf", tmp_path / "twice.pdf")
+    run(ORIGINAL_CV, tmp_path / "fresh.pdf")
     first = page_texts(tmp_path / "once.pdf")
-    assert first == [earlier[0], earlier[1].replace(LIBRARIES.previous_tech[0], LIBRARIES.tech)]
-    assert first == page_texts(CV) == page_texts(tmp_path / "twice.pdf")
-    keep = [LIBRARIES.name, "EDUCATION", "CERTIFICATIONS"]  # the layout stays as it was
-    assert baselines(tmp_path / "earlier.pdf", [*keep, LIBRARIES.previous_tech[0]]) == baselines(tmp_path / "once.pdf", [*keep, LIBRARIES.tech])
-    with fitz.open(tmp_path / "once.pdf") as doc:
-        assert all(reads_top_to_bottom(page) and overlapping_lines(page) == [] for page in doc)
+    assert first == page_texts(tmp_path / "fresh.pdf") == page_texts(tmp_path / "twice.pdf") == page_texts(CV)
+    assert first == [earlier[0], earlier[1].replace(entry_text(old), entry_text(LIBRARIES))]
+
+    # The entries above stay; the libraries heading keeps its place; what is below moves down two bullet lines, to
+    # where the fresh run put it.
+    kept, below = ["Exam Guard, Exam Monitoring App", "Documentation MCP Server", QWEN_NAME], ["EDUCATION", "Asia e-University", "CERTIFICATIONS", "Google for Education"]
+    was, now = baselines(tmp_path / "earlier.pdf", [*kept, old.name, *below]), baselines(tmp_path / "once.pdf", [*kept, LIBRARIES.name, *below])
+    assert [round(b - a, 2) for a, b in zip(was, now, strict=True)] == [0] * (len(kept) + 1) + [2 * LINE_PITCH] * len(below)
+    assert now == baselines(tmp_path / "fresh.pdf", [*kept, LIBRARIES.name, *below]) == baselines(tmp_path / "twice.pdf", [*kept, LIBRARIES.name, *below])
+
+    with fitz.open(tmp_path / "once.pdf") as doc, fitz.open(tmp_path / "earlier.pdf") as before:
+        assert len(doc) == 2
+        assert doc[0].read_contents() == before[0].read_contents()  # page 1 is left as it is
+        assert doc[0].get_pixmap(dpi=110).samples == before[0].get_pixmap(dpi=110).samples
+        for page, was_page in zip(doc, before, strict=True):
+            assert last_bottom(page) <= PAGE_FLOOR
+            assert overlapping_lines(page) == []
+            assert reads_top_to_bottom(page) and in_reading_order(page)
+            assert len(page.get_drawings()) == len(was_page.get_drawings())
+            assert [(link["uri"], link["from"]) for link in page.get_links()] == [(link["uri"], link["from"]) for link in was_page.get_links()]
+            assert embedded(was_page) <= embedded(page)  # the embedded fonts are kept
+        assert round(last_bottom(doc[1]) - last_bottom(before[1]), 2) == 2 * LINE_PITCH
+    assert (tmp_path / "once.pdf").stat().st_size < 250_000
 
 
-def test_the_tool_stops_on_a_libraries_tech_line_it_does_not_know(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    "libraries",
+    [replace(LIBRARIES, tech="Python, PyTorch, GitHub Actions", previous=()), replace(LIBRARIES_BEFORE, tech="Python, PyTorch, GitHub Actions", previous_tech=())],
+    ids=["new wording", "old wording"],
+)
+def test_the_tool_stops_on_a_libraries_tech_line_it_does_not_know(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, libraries: Entry) -> None:
     with monkeypatch.context() as patch:
-        with_libraries_tech(patch, "Python, PyTorch, GitHub Actions")
+        with_libraries(patch, libraries)
         run(Path(shutil.copy(ORIGINAL_CV, tmp_path / "cv.pdf")), tmp_path / "other.pdf")
-    with pytest.raises(SystemExit, match="only part of the Open Source ML Libraries entry"):
+    with pytest.raises(SystemExit, match=f"only part of the {libraries.name} entry"):
         run(tmp_path / "other.pdf", tmp_path / "out.pdf")
     assert not (tmp_path / "out.pdf").exists()
+
+
+def committed_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A copy of the committed CV: the original with the "Open Source ML Libraries | PyPI" entry an earlier run added."""
+    with monkeypatch.context() as patch:
+        with_libraries(patch, EARLIER_LIBRARIES["committed"])
+        run(Path(shutil.copy(ORIGINAL_CV, tmp_path / "cv.pdf")), tmp_path / "committed.pdf")
+    return tmp_path / "committed.pdf"
+
+
+NOTE = "Note: more packages are listed on GitHub."
+NOTES = {  # how far below the old bullet's last line the note sits, the page moved down to make room; and its glyph
+    "bulleted note right below": (LINE_PITCH, "•"),
+    "note further below": (LINE_GAP + 2, ""),
+}
+
+
+@pytest.mark.parametrize("note", NOTES)
+def test_a_note_between_the_old_libraries_bullet_and_the_next_section_is_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, note: str) -> None:
+    gap, glyph = NOTES[note]
+    committed = committed_state(tmp_path, monkeypatch)
+    old = EARLIER_LIBRARIES["committed"]
+    last_line = choose(old.bullet, helv, [TEXT_EDGE - BULLET_X] * old.lines)[-1]
+    with fitz.open(committed) as doc:
+        page = doc[1]
+        y = baselines(committed, [last_line])[0]
+        shift_down(page, y + 5, gap, fitz)  # between the bullet's last line and EDUCATION
+        if glyph:  # in the CV's own bullet glyph's font and place: a base-14 one reads as "·" once the page is moved
+            dot = next(s for s in page_spans(page) if s["text"].strip() == glyph and abs(s["origin"][1] - y + LINE_PITCH) < 0.5)
+            insert_span(page, (dot["origin"][0], y + gap), dot["text"], style_of(dot), fitz)
+        write_line(page, y + gap, [(NOTE, "helv")], x=BULLET_X)
+        doc.save(tmp_path / "noted.pdf")
+    noted = page_texts(tmp_path / "noted.pdf")
+    assert words(f"{entry_text(old)} {glyph} {NOTE} EDUCATION") in noted[1]
+    run(tmp_path / "noted.pdf", tmp_path / "once.pdf")
+    run(tmp_path / "once.pdf", tmp_path / "twice.pdf")
+
+    first = page_texts(tmp_path / "once.pdf")
+    assert first == page_texts(tmp_path / "twice.pdf") == [noted[0], noted[1].replace(entry_text(old), entry_text(LIBRARIES))]
+    assert first[1].count(NOTE) == 1
+    # The note and everything below it move down the two lines the bullet gains, the note keeping its gap below it.
+    below = [words(f"{glyph} {NOTE}"), "EDUCATION", "Asia e-University", "CERTIFICATIONS", "Google for Education"]
+    was, now = baselines(tmp_path / "noted.pdf", [old.name, *below]), baselines(tmp_path / "once.pdf", [LIBRARIES.name, *below])
+    assert [round(b - a, 2) for a, b in zip(was, now, strict=True)] == [0] + [2 * LINE_PITCH] * len(below)
+    last = choose(LIBRARIES.bullet, helv, [TEXT_EDGE - BULLET_X] * LIBRARIES.lines)[-1]
+    assert round(now[1] - baselines(tmp_path / "once.pdf", [last])[0], 2) == round(gap, 2)
+    with fitz.open(tmp_path / "once.pdf") as doc:
+        assert last_bottom(doc[1]) <= PAGE_FLOOR and overlapping_lines(doc[1]) == [] and reads_top_to_bottom(doc[1])
+
+
+def test_a_plain_line_right_below_the_old_libraries_bullet_stops_the_tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Read as more of the bullet, which then is not the old wording: the tool stops rather than guess where it ends."""
+    committed = committed_state(tmp_path, monkeypatch)
+    old = EARLIER_LIBRARIES["committed"]
+    with fitz.open(committed) as doc:
+        y = baselines(committed, [choose(old.bullet, helv, [TEXT_EDGE - BULLET_X] * old.lines)[-1]])[0]
+        shift_down(doc[1], y + 5, LINE_PITCH, fitz)
+        write_line(doc[1], y + LINE_PITCH, [(NOTE, "helv")], x=BULLET_X)
+        doc.save(tmp_path / "noted.pdf")
+    with pytest.raises(SystemExit, match=f"only part of the {old.name} entry \\(found the heading, tech line; missing the bullet\\)"):
+        run(tmp_path / "noted.pdf", tmp_path / "out.pdf")
+    assert not (tmp_path / "out.pdf").exists()
+
+
+PYPI = "https://pypi.org/project/optimrl/"
+
+
+def heading_spans(page: fitz.Page, name: str) -> list[dict]:
+    """The name, separator and label of the heading starting with `name`."""
+    spans = [s for s in page_spans(page) if s["text"].strip()]
+    y = next(s["origin"][1] for s in spans if s["text"] == name)
+    found = sorted((s for s in spans if abs(s["origin"][1] - y) < 0.5), key=lambda s: s["origin"][0])
+    assert [s["text"].strip() for s in found[1:2]] == ["|"] and len(found) == 3
+    return found
+
+
+@pytest.mark.parametrize(("first", "last"), [(0, 0), (0, 2), (2, 2)], ids=["name", "whole heading", "label"])
+def test_a_link_on_the_old_libraries_heading_moves_to_the_new_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: int, last: int) -> None:
+    committed = committed_state(tmp_path, monkeypatch)
+    old = EARLIER_LIBRARIES["committed"]
+    with fitz.open(committed) as doc:
+        page = doc[1]
+        parts = heading_spans(page, old.name)
+        page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(parts[first]["bbox"]) | fitz.Rect(parts[last]["bbox"]), "uri": PYPI})
+        doc.save(tmp_path / "linked.pdf")
+    run(tmp_path / "linked.pdf", tmp_path / "once.pdf")
+    run(tmp_path / "once.pdf", tmp_path / "twice.pdf")
+    assert page_texts(tmp_path / "once.pdf") == page_texts(tmp_path / "twice.pdf") == page_texts(CV)  # the rewrite is as without the link
+
+    for path in (tmp_path / "once.pdf", tmp_path / "twice.pdf"):
+        with fitz.open(path) as doc, fitz.open(committed) as before:
+            parts = heading_spans(doc[1], LIBRARIES.name)
+            want = fitz.Rect(parts[first]["bbox"]) | fitz.Rect(parts[last]["bbox"])
+            (link,) = doc[1].get_links()
+            assert link["kind"] == fitz.LINK_URI and link["uri"] == PYPI
+            assert all(abs(a - b) < 0.5 for a, b in zip(link["from"], want, strict=True)), (link["from"], want)
+            assert doc[0].get_links() == before[0].get_links()
+
+
+def libraries_link(part: str) -> Callable[[fitz.Page], fitz.Rect]:
+    """Where to put a link on the old libraries entry: over part of its name, its tech line or a word of its bullet."""
+    def at(page: fitz.Page) -> fitz.Rect:
+        old = EARLIER_LIBRARIES["committed"]
+        if part == "part of the name":
+            name = fitz.Rect(heading_spans(page, old.name)[0]["bbox"])
+            return fitz.Rect(name.x0, name.y0, name.x0 + 20, name.y1)
+        text = old.tech if part == "tech line" else "StatClean"
+        (rect,) = page.search_for(text)
+        return rect
+    return at
+
+
+@pytest.mark.parametrize(
+    ("part", "message"),
+    [
+        ("part of the name", "covers only part of 'Open Source ML Libraries''s heading \\('Open Source ML Libraries'\\)"),
+        ("tech line", "is over 'Open Source ML Libraries''s tech line or bullet"),
+        ("bullet", "is over 'Open Source ML Libraries''s tech line or bullet"),
+    ],
+)
+def test_a_link_with_no_place_in_the_new_libraries_entry_stops_the_tool_before_the_page_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, part: str, message: str,
+) -> None:
+    committed = committed_state(tmp_path, monkeypatch)
+    with fitz.open(committed) as doc:
+        doc[1].insert_link({"kind": fitz.LINK_URI, "from": libraries_link(part)(doc[1]), "uri": PYPI})
+        doc.save(tmp_path / "linked.pdf")
+    with pytest.raises(SystemExit, match=f"A link at .* \\(to '{re.escape(PYPI)}'\\) {message}"):
+        run(tmp_path / "linked.pdf", tmp_path / "out.pdf")
+    assert not (tmp_path / "out.pdf").exists()
+    doc = fitz.open(tmp_path / "linked.pdf")
+    page = doc[1]
+    before = (page.get_links(), page.read_contents())
+    with pytest.raises(SystemExit, match=message):
+        add_entry(page, LIBRARIES, QWEN_NAME, fitz)
+    assert (page.get_links(), page.read_contents()) == before
+    doc.close()

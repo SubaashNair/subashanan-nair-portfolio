@@ -7,9 +7,13 @@
   the page has too little room, shorter wordings are used in a fixed order (see PAGE_ONE_STEPS).
 - Page 2: deletes the Kaggle Competition certification, the last line on the page, and shortens the master's degree
   label to "Master of Education".
-- Page 2: adds the Qwen3-4B-Tutor and Open Source ML Libraries entries after Documentation MCP Server, then Agent Trio
+- Page 2: adds the Qwen3-4B-Tutor and Open Source Libraries entries after Documentation MCP Server, then Agent Trio
   if it still fits, copying the look and spacing of the entries above, and moves Education and Certifications down.
-  An entry an earlier run added keeps its place; only a tech line it no longer uses (LIBRARIES.previous_tech) is rewritten.
+  An entry an earlier run added keeps its place; only a tech line it no longer uses (Entry.previous_tech) is rewritten,
+  and an entry in an earlier wording (Entry.previous, the "Open Source ML Libraries | PyPI" entry) is rewritten in
+  place, heading, label, tech line and bullet, with everything below it moved down a line for each line it gains.
+  Only the lines matched as that entry are rewritten, so a note below its bullet stays; a link on its heading moves
+  with the heading's words, and any other link over the rewritten text stops the tool before the page changes.
 - Every page whose extracted text would not read top to bottom and left to right along each line (inserted and moved
   text is appended to the page's content) is rebuilt as a top to bottom sequence of horizontal bands, each a copy of the page with everything outside
   the band redacted, so `pdftotext -raw` and PyMuPDF read it in visual order. Fonts, rules and links are kept.
@@ -246,10 +250,15 @@ def llm_text(results: dict[str, Any]) -> tuple[str, ...]:
     )
 
 
+NBSP = "\xa0"  # in a wording, keeps the words either side on one line; it is written as a plain space
+
+
 def wrap(text: str, width: Width, limits: list[float]) -> list[str] | None:
-    """Greedy word wrap into at most len(limits) lines, line i no wider than limits[i]. None when it does not fit."""
+    """Greedy word wrap into at most len(limits) lines, line i no wider than limits[i]. None when it does not fit.
+
+    Words joined by NBSP stay on one line, and the lines have a plain space there."""
     lines: list[str] = []
-    for word in text.split():
+    for word in (w.replace(NBSP, " ") for w in re.split(rf"[^\S{NBSP}]+", text.strip())):
         if lines and width(f"{lines[-1]} {word}") <= limits[len(lines) - 1]:
             lines[-1] = f"{lines[-1]} {word}"
         elif len(lines) < len(limits) and width(word) <= limits[len(lines)]:
@@ -482,6 +491,13 @@ def slice_offset(rect: Any, slices: list[tuple[float, float, float]], what: str)
     raise SystemExit(f"{what} at {tuple(round(v, 1) for v in rect)} crosses a cut where the page is moved, or would be pushed off it")
 
 
+def reload_links(page: Any) -> None:
+    """Make get_links (here and in a later edit of the same page object) see the links just inserted: insert_link only
+    writes the PDF objects, and updating one with page= reloads the page's link table."""
+    last = page.annot_xrefs()[-1][0]
+    page.parent.update_object(last, page.parent.xref_object(last), page=page)
+
+
 def shift_many(page: Any, moves: list[tuple[float, float]], fitz: Any) -> None:
     """Move everything below each move's top down by its distance, the moves adding up, keeping the original fonts and
     rules: the page is cut at the moves' tops and each slice placed back lower, from a copy of the page redacted to it
@@ -532,10 +548,7 @@ def shift_many(page: Any, moves: list[tuple[float, float]], fitz: Any) -> None:
         for link, dy in links:
             if dy:
                 page.insert_link({key: value for key, value in link.items() if key not in ("xref", "id")} | {"from": link["from"] + (0, dy, 0, dy)})
-        # insert_link only writes the PDF objects; updating one with page= reloads the page's link table, so get_links
-        # (here and in a later shift of the same page object) sees the links just inserted.
-        last = page.annot_xrefs()[-1][0]
-        page.parent.update_object(last, page.parent.xref_object(last), page=page)
+        reload_links(page)
     for xref, rect, dy in annots:
         if dy:
             page.load_annot(xref).set_rect(rect + (0, dy, 0, dy))
@@ -555,22 +568,42 @@ class Entry:
     bullet: tuple[str, ...]  # candidate wordings, preferred first
     lines: int  # the bullet's most lines
     previous_tech: tuple[str, ...] = ()  # tech lines an earlier run of this tool wrote, rewritten to `tech`
+    previous: tuple[Entry, ...] = ()  # the entry's wordings from earlier runs, each rewritten in place to this one
 
 
 QWEN = Entry(QWEN_NAME, QWEN_LABEL, QWEN_TECH, QWEN_BULLET, QWEN_LINES)
 # Checked against PyPI: optimrl (GRPO with group relative advantages, clipped updates and a KL penalty; numpy and torch,
-# published by a GitHub Actions workflow), StatClean and outlier-cleaner (numpy, pandas, scipy, matplotlib, seaborn).
-# The bullet names only these, so the tech line names only their stack.
-LIBRARIES = Entry(
+# published by a GitHub Actions workflow), StatClean and outlier-cleaner (numpy, pandas, scipy, matplotlib, seaborn),
+# marimo-ipynb 0.3.2 (read-only notebook previews for marimo); and NetworkX pull request 9074, merged (the minimum_cut
+# documentation). The bullet names only these, so the tech line names only their stack.
+LIBRARIES_BULLET = (
+    "optimrl: critic free GRPO reinforcement learning with group relative advantages, clipped policy updates and KL "
+    "regularisation. StatClean and outlier-cleaner: statistical outlier detection."
+)
+MARIMO = "marimo-ipynb: read-only Jupyter notebook previews for marimo."
+MARIMO_SHORT = "marimo-ipynb: read-only notebook previews for marimo."
+NETWORKX = "Merged documentation contribution to NetworkX (minimum_cut sink-reachability partition), PR #9074."
+NETWORKX_WRAP = NETWORKX.replace("PR #", f"PR{NBSP}#")  # the same words, the pull request number kept beside "PR"
+# The committed CV's entry (with, from an earlier run still, the tech line in previous_tech), rewritten to LIBRARIES.
+LIBRARIES_BEFORE = Entry(
     "Open Source ML Libraries",
     "PyPI",
     "Python, PyTorch, NumPy, SciPy, GitHub Actions",
-    (
-        "optimrl: critic free GRPO reinforcement learning with group relative advantages, clipped policy updates and KL "
-        "regularisation. StatClean and outlier-cleaner: statistical outlier detection.",
-    ),
+    (LIBRARIES_BULLET,),
     2,
     previous_tech=("Python, PyTorch, scikit-learn, SHAP, GitHub Actions",),
+)
+LIBRARIES = Entry(
+    "Open Source Libraries",
+    "PyPI and NetworkX",
+    "Python, PyTorch, NumPy, SciPy, NetworkX, marimo, GitHub Actions",
+    (  # preferred first; the NetworkX sentence is in every one
+        f"{LIBRARIES_BULLET} {MARIMO} {NETWORKX_WRAP}",
+        f"{LIBRARIES_BULLET} {MARIMO_SHORT} {NETWORKX_WRAP}",
+        f"{LIBRARIES_BULLET} {NETWORKX_WRAP}",
+    ),
+    4,
+    previous=(LIBRARIES_BEFORE,),
 )
 AGENT_TRIO = Entry(
     "Agent Trio, AI Event Planner",
@@ -602,16 +635,23 @@ def close_below(rows: list[Row], i: int) -> bool:
     return i + 1 < len(rows) and 0 < rows[i + 1][0] - rows[i][0] <= LINE_GAP
 
 
-def bullet_at(rows: list[Row], i: int, bullets: tuple[str, ...]) -> bool:
-    """Whether one of `bullets` starts on row i, after any bullet glyph, and ends on the rows close below it."""
+def bullet_end(rows: list[Row], i: int, bullets: tuple[str, ...]) -> int | None:
+    """The last row of the one of `bullets` that starts on row i, after any bullet glyph, and ends on the rows close
+    below it, or None when none does. The row after its last must not be a line of the same bullet (close below and
+    without a bullet glyph), so a bullet is not taken for the first lines of a longer one."""
     for bullet in bullets:
         want, got, j = squeezed(bullet), squeezed(re.sub(r"^\W+", "", rows[i][1])), i
         while len(got) < len(want) and close_below(rows, j):
             j += 1
             got += squeezed(rows[j][1])
-        if got == want:
-            return True
-    return False
+        if got == want and not (close_below(rows, j) and not rows[j + 1][1].startswith("•")):
+            return j
+    return None
+
+
+def bullet_at(rows: list[Row], i: int, bullets: tuple[str, ...]) -> bool:
+    """Whether one of `bullets` starts on row i and ends on the rows close below it (see bullet_end)."""
+    return bullet_end(rows, i, bullets) is not None
 
 
 def entry_parts(rows: list[Row], new: Entry) -> dict[str, list[int]]:
@@ -677,49 +717,200 @@ def lowest(page: Any) -> float:
     return max([*spans, *(d["rect"][3] for d in page.get_drawings())])
 
 
+def entry_state(page: Any, new: Entry) -> Entry | None:
+    """Which of `new` and its earlier wordings (`new.previous`) the page has, whole and once; None for none of them.
+
+    Stops on part of a wording (see entry_on_page) or on more than one wording."""
+    found = [state for state in (new, *new.previous) if entry_on_page(page, state)]
+    if len(found) > 1:
+        raise SystemExit(
+            f"The page has the {new.name} entry in more than one wording ({', '.join(f'{e.name} | {e.label}' for e in found)}). "
+            "Remove the extra copies by hand."
+        )
+    return found[0] if found else None
+
+
 def add_entry(page: Any, new: Entry, after: str, fitz: Any, optional: bool = False) -> bool:
     """Add `new` after the entry headed `after`, in PATTERN_ENTRY's look, moving the sections below it down.
 
     A page with the whole entry, once and in order (an earlier run), is left as it is, apart from a tech line in one of
-    `new.previous_tech`, which is rewritten in place; one with only some of it, or with a part twice or out of place,
-    stops with an error (see entry_on_page). When the sections below would end under
+    `new.previous_tech`, which is rewritten in place; one with the whole entry in one of its earlier wordings
+    (`new.previous`) has it rewritten in place (see rewrite_entry); one with only some of it, with a part twice or out of
+    place, or with more than one wording, stops with an error (see entry_state). When the sections below would end under
     PAGE_FLOOR, an optional entry is left out and a required one stops the tool. Returns whether the entry is on the page."""
-    if entry_on_page(page, new):
+    state = entry_state(page, new)
+    if state is new:
         update_tech(page, new, fitz)
+        return True
+    if state is not None:
+        rewrite_entry(page, state, new, fitz)
         return True
     lines = text_lines(page)
     pattern, _ = entry(lines, PATTERN_ENTRY)
-    space = spacing([t.line.baseline for t in pattern], [t.line.baseline for t in entry(lines, LAST_ENTRY)[0]])
+    space = entry_spacing(lines)
     last, below = entry(lines, after)
     if below is None:
         raise SystemExit(f"Nothing follows {after!r}")
-    spans = page_spans(page)
-    name, sep, label = heading = at_baseline(spans, pattern[0].line.baseline)
-    if len(heading) != 3:
-        raise SystemExit(f"Expected {PATTERN_ENTRY!r} to have a name, separator and label, found {len(heading)} spans")
-    tech = at_baseline(spans, pattern[1].line.baseline)[0]
-    dot, body = at_baseline(spans, pattern[2].line.baseline)[:2]
-    body_style = style_of(body)
-    text = choose(new.bullet, lambda s: text_width(s, body_style, fitz), [TEXT_EDGE - body["origin"][0]] * new.lines)
+    look = entry_look(page_spans(page), [t.line.baseline for t in pattern], PATTERN_ENTRY)
+    text = entry_bullet(new, look, fitz)
     by = space.height(len(text))
     if lowest(page) + by > PAGE_FLOOR:
         if optional:
             return False
         raise SystemExit(f"Moving the page down by {by} for {new.name!r} would end it below y = {PAGE_FLOOR}")
     shift_down(page, (last[-1].line.bottom + below.line.top) / 2, by, fitz)
-
     top = last[-1].line.baseline + space.after
-    x = name["origin"][0]
-    insert_span(page, (x, top), new.name, style_of(name), fitz)
-    x += text_width(new.name, style_of(name), fitz)
-    insert_span(page, (x, top), sep["text"], style_of(sep), fitz)
-    insert_span(page, (x + label["origin"][0] - sep["origin"][0], top), new.label, style_of(label), fitz)
-    insert_span(page, (tech["origin"][0], top + space.tech), new.tech, style_of(tech), fitz)
-    first = top + space.tech + space.bullet
-    insert_span(page, (dot["origin"][0], first), dot["text"], style_of(dot), fitz)
-    for i, words in enumerate(text):
-        insert_span(page, (body["origin"][0], first + i * space.pitch), words, body_style, fitz)
+    draw_entry(page, new, text, look, (top, top + space.tech, top + space.tech + space.bullet), space.pitch, fitz)
     return True
+
+
+@dataclass(frozen=True)
+class Look:
+    """The spans an entry's look is copied from: its heading's name, separator and label, tech line, bullet glyph and
+    the first line of its bullet's text."""
+    name: dict[str, Any]
+    sep: dict[str, Any]
+    label: dict[str, Any]
+    tech: dict[str, Any]
+    dot: dict[str, Any]
+    body: dict[str, Any]
+
+
+def entry_look(spans: Spans, baselines: list[float], name: str) -> Look:
+    """The look of the entry headed `name`, whose heading, tech line and first bullet line are on `baselines`."""
+    heading = [s for s in at_baseline(spans, baselines[0]) if s["text"].strip()]
+    if len(heading) != 3 or heading[0]["text"] != name:
+        raise SystemExit(f"Expected {name!r} to have a name, separator and label, found {[s['text'] for s in heading]}")
+    tech = [s for s in at_baseline(spans, baselines[1]) if s["text"].strip()]
+    bullet = [s for s in at_baseline(spans, baselines[2]) if s["text"].strip()]
+    if len(tech) != 1 or len(bullet) != 2 or bullet[0]["text"].strip() != "•":
+        raise SystemExit(f"Expected {name!r} to have one tech line span and a bullet glyph and text, found {[s['text'] for s in tech + bullet]}")
+    return Look(*heading, tech[0], *bullet)
+
+
+def entry_spacing(lines: list[TextLine]) -> Spacing:
+    return spacing([t.line.baseline for t in entry(lines, PATTERN_ENTRY)[0]], [t.line.baseline for t in entry(lines, LAST_ENTRY)[0]])
+
+
+def entry_bullet(new: Entry, look: Look, fitz: Any) -> list[str]:
+    """The bullet's lines in the first of `new.bullet` that fits in `new.lines` lines from `look`'s bullet text to TEXT_EDGE."""
+    style = style_of(look.body)
+    return choose(new.bullet, lambda s: text_width(s, style, fitz), [TEXT_EDGE - look.body["origin"][0]] * new.lines)
+
+
+def draw_entry(page: Any, new: Entry, text: list[str], look: Look, at: tuple[float, float, float], pitch: float, fitz: Any, dot: bool = True) -> None:
+    """Write the entry in `look`, its heading, tech line and first bullet line on the baselines `at`, the bullet's lines
+    `pitch` apart. The bullet glyph is left out unless `dot`."""
+    heading, tech, first = at
+    x = look.name["origin"][0]
+    insert_span(page, (x, heading), new.name, style_of(look.name), fitz)
+    x += text_width(new.name, style_of(look.name), fitz)
+    insert_span(page, (x, heading), look.sep["text"], style_of(look.sep), fitz)
+    insert_span(page, (x + look.label["origin"][0] - look.sep["origin"][0], heading), new.label, style_of(look.label), fitz)
+    insert_span(page, (look.tech["origin"][0], tech), new.tech, style_of(look.tech), fitz)
+    if dot:
+        insert_span(page, (look.dot["origin"][0], first), look.dot["text"], style_of(look.dot), fitz)
+    for i, words in enumerate(text):
+        insert_span(page, (look.body["origin"][0], first + i * pitch), words, style_of(look.body), fitz)
+
+
+def heading_extents(look: Look, name: str, label: str, fitz: Any) -> list[tuple[float, float]]:
+    """Where draw_entry puts a heading's name, separator and label in `look`: the left and right edge of each."""
+    x = look.name["origin"][0]
+    sep = x + text_width(name, style_of(look.name), fitz)
+    at = sep + look.label["origin"][0] - look.sep["origin"][0]
+    return [(x, sep), (sep, sep + text_width(look.sep["text"], style_of(look.sep), fitz)), (at, at + text_width(label, style_of(look.label), fitz))]
+
+
+def heading_links(page: Any, old: Entry, look: Look, cleared: list[Any], fitz: Any) -> list[tuple[dict[str, Any], int, int]]:
+    """The links over the text rewrite_entry clears (`cleared`: the heading's name, separator and label, then the tech
+    line and the bullet's text), each with the first and last heading part (0 name, 1 separator, 2 label) it covers.
+
+    Stops, before the page changes, on a link over the tech line or the bullet, whose words are rewritten and wrapped
+    again, or over only part of a heading part: neither has a place in the new entry. A link over whole heading parts
+    is moved with them (see rewrite_entry)."""
+    found = []
+    for link in page.get_links():
+        rect = fitz.Rect(link["from"])
+        hit = [i for i, area in enumerate(cleared) if min((rect & area).width, (rect & area).height) > 0.5]  # not just touching
+        if not hit:
+            continue
+        where = f"A link at {tuple(round(v, 1) for v in rect)} (to {link.get('uri') or link.get('page')!r})"
+        if max(hit) > 2:
+            raise SystemExit(
+                f"{where} is over {old.name!r}'s tech line or bullet, which are rewritten and wrapped again, so the link has no "
+                "place in the new entry. Remove it, rewrite the entry, then add it again by hand."
+            )
+        first, last = min(hit), max(hit)
+        if rect.x0 > cleared[first].x0 + 1 or rect.x1 < cleared[last].x1 - 1:
+            raise SystemExit(
+                f"{where} covers only part of {old.name!r}'s heading ({' '.join(s['text'] for s in (look.name, look.sep, look.label)[first : last + 1])!r}), "
+                "so it has no place in the new heading. Remove it, rewrite the entry, then add it again by hand."
+            )
+        found.append((link, first, last))
+    return found
+
+
+def rewrite_entry(page: Any, old: Entry, new: Entry, fitz: Any) -> None:
+    """Rewrite the entry `old`, whole on the page, as `new`, in its place and look: heading, label, tech line and bullet.
+    Only the lines entry_state matched are rewritten: the heading, the tech line and the bullet's own lines (bullet_end),
+    so a line below them that is not part of the bullet (a note) stays, moved down with everything else below the
+    bullet, a bullet line pitch for each line the bullet gains. The bullet glyph stays.
+
+    A link over whole parts of the heading (its name, separator or label) is kept, its target too, and moved to where
+    those parts are in the new heading. Stops before the page changes on any other link over the rewritten text (see
+    heading_links), if the bullet would lose lines (that would leave a gap), or if the page would end below
+    PAGE_FLOOR; and afterwards if the page does not have `new` whole, `old` gone, and the heading's links in place."""
+    rows = page_rows(page)
+    heading, tech, start = (at[0] for at in entry_parts(rows, old).values())  # each once: entry_state found `old` whole
+    end = bullet_end(rows, start, old.bullet)
+    if end is None or end + 1 == len(rows):
+        raise SystemExit(f"Nothing follows {old.name!r}'s bullet")
+    bullet = [y for y, _ in rows[start : end + 1]]
+    lines, spans = text_lines(page), page_spans(page)
+    bottom = max(s["bbox"][3] for s in at_baseline(spans, bullet[-1]) if s["text"].strip())
+    top = min(s["bbox"][1] for s in at_baseline(spans, rows[end + 1][0]) if s["text"].strip())  # the line below, kept
+    look = entry_look(spans, [rows[i][0] for i in (heading, tech, start)], old.name)
+    if (look.label["text"], look.tech["text"]) not in ((old.label, tech) for tech in (old.tech, *old.previous_tech)):
+        raise SystemExit(f"{old.name!r} reads {look.label['text']!r} and {look.tech['text']!r}, not the entry expected")
+    text = entry_bullet(new, look, fitz)
+    pitch = entry_spacing(lines).pitch
+    by = (len(text) - len(bullet)) * pitch
+    if by < 0:
+        raise SystemExit(f"{new.name!r} would have a shorter bullet than {old.name!r}, leaving a gap")
+    if lowest(page) + by > PAGE_FLOOR:
+        raise SystemExit(f"Moving the page down by {by} for {new.name!r} would end it below y = {PAGE_FLOOR}")
+    x0, y0, x1, y1 = look.tech["bbox"]
+    cleared = [
+        *(fitz.Rect(s["bbox"]) for s in (look.name, look.sep, look.label)),
+        fitz.Rect(x0, y0 + TECH_INSET, x1, y1),  # clear of the heading's descenders above
+        *(fitz.Rect(s["bbox"]) for y in bullet for s in at_baseline(spans, y) if s["origin"][0] >= look.body["origin"][0]),
+    ]
+    links = heading_links(page, old, look, cleared, fitz)
+    for link, _, _ in links:
+        page.delete_link(link)
+    for rect in cleared:
+        page.add_redact_annot(rect, fill=False)
+    page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_NONE)
+    if by:
+        shift_down(page, (bottom + top) / 2, by, fitz)
+    at = (rows[heading][0], rows[tech][0], rows[start][0])
+    draw_entry(page, new, text, look, at, pitch, fitz, dot=False)
+    was, now = heading_extents(look, old.name, old.label, fitz), heading_extents(look, new.name, new.label, fitz)
+    moved = [
+        {key: value for key, value in link.items() if key not in ("xref", "id")}
+        | {"from": link["from"] + (now[first][0] - was[first][0], 0, now[last][1] - was[last][1], 0)}
+        for link, first, last in links
+    ]
+    for link in moved:
+        page.insert_link(link)
+    if moved:
+        reload_links(page)
+    if entry_state(page, new) is not new:
+        raise SystemExit(f"{old.name!r} did not change to {new.name!r}")
+    kept = {(link["kind"], link.get("uri"), *(round(v, 2) for v in link["from"])) for link in page.get_links()}
+    if not all((link["kind"], link.get("uri"), *(round(v, 2) for v in link["from"])) in kept for link in moved):
+        raise SystemExit(f"The links on {old.name!r}'s heading did not move to {new.name!r}'s")
 
 
 def replace_span(page: Any, old: str, new: str, fitz: Any) -> None:

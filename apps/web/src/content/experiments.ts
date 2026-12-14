@@ -21,10 +21,12 @@ export const experiments: readonly ExperimentRecord[] = [
   { name: "StatClean", category: "libraries", language: "Python", tile: 11, description: "Statistical data cleaning and outlier handling." },
   { name: "OptimRL", category: "libraries", language: "Python", tile: 12, description: "Reinforcement learning optimisation experiments." },
   { name: "GRPOptim", category: "libraries", language: "Python", tile: 13, description: "GRPO training experiments." },
-  { name: "pima-diabetes-mlflow", category: "ml", language: "Python", tile: 14, description: "Train, register, serve and ship a classifier end to end with MLflow, Docker and Streamlit." },
+  { name: "pima-diabetes-mlflow", url: "https://huggingface.co/spaces/noir1112/pima-diabetes-mlflow", category: "ml", language: "Python", tile: 14, description: "Train, register, serve and ship a classifier end to end with MLflow, Docker and Streamlit." },
   { name: "Land-subsidence-Prediction", private: true, category: "ml", language: "Python", tile: 15, description: "Forecasts land subsidence in the Klang Valley from geospatial and temporal data." },
   { name: "Taiwan-Real-Estate-Price-Prediction-App", category: "ml", language: "Python", tile: 16, description: "Predicts property prices with a scikit-learn model behind a Gradio app." },
   { name: "Qwen3-4B-Tutor", url: "https://huggingface.co/noir1112/Qwen3-4B-Tutor-lora", category: "ml", language: "Python", tile: 17, description: "A small LoRA fine-tune of Qwen3-4B that explains STEM and maths step by step, with a GGUF build for local use. Held-out loss 1.74 to 0.91; style fit only, not a benchmark." },
+  { name: "employee-kpi-predictor", url: "https://huggingface.co/spaces/noir1112/employee-kpi-predictor", category: "ml", language: "Python", tile: 18, description: "Predicts whether an employee will meet more than 80% of their KPIs from profile and performance history: a RandomForest trained at startup, served through a Gradio app on Hugging Face Spaces." },
+  { name: "marimo-ipynb", category: "libraries", language: "Python", tile: 19, description: "Read-only Jupyter notebook previews for marimo: renders saved Markdown, code, outputs and plots without executing or rewriting the notebook." },
 ];
 
 // An experiment without a description is not listed anywhere.

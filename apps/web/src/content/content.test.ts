@@ -57,15 +57,19 @@ describe("fixtures", () => {
 });
 
 describe("experiments and profile", () => {
-  it("lists 13 tools, each with a description, and a GitHub link for public ones except the Hugging Face model", () => {
-    expect(experiments).toHaveLength(13);
+  it("lists 15 tools, each with a description, and a GitHub link for public ones except the Hugging Face model and Spaces", () => {
+    const huggingFace: Record<string, string> = {
+      "pima-diabetes-mlflow": "https://huggingface.co/spaces/noir1112/pima-diabetes-mlflow",
+      "Qwen3-4B-Tutor": "https://huggingface.co/noir1112/Qwen3-4B-Tutor-lora",
+      "employee-kpi-predictor": "https://huggingface.co/spaces/noir1112/employee-kpi-predictor",
+    };
+    expect(experiments).toHaveLength(15);
     for (const e of experiments) {
       expect(e.description.length).toBeGreaterThan(0);
       if (e.private) continue;
-      if (e.name === "Qwen3-4B-Tutor") expect(experimentLink(e)).toBe("https://huggingface.co/noir1112/Qwen3-4B-Tutor-lora");
-      else expect(experimentLink(e)).toBe(`https://github.com/SubaashNair/${e.name}`);
+      expect(experimentLink(e)).toBe(huggingFace[e.name] ?? `https://github.com/SubaashNair/${e.name}`);
     }
-    expect(experiments.filter((e) => e.url).map((e) => e.name)).toEqual(["Qwen3-4B-Tutor"]);
+    expect(experiments.filter((e) => e.url).map((e) => e.name)).toEqual(Object.keys(huggingFace));
   });
 
   it("marks the three private repositories", () => {
@@ -74,7 +78,7 @@ describe("experiments and profile", () => {
 
   it("excludes experiments without a description from the listed set", () => {
     expect(listedExperiments.every((e) => e.description.trim().length > 0)).toBe(true);
-    expect(listedExperiments).toHaveLength(13);
+    expect(listedExperiments).toHaveLength(15);
   });
 
   it("uses the chosen brand name", () => {

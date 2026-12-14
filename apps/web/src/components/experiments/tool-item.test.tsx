@@ -20,6 +20,15 @@ describe("ToolItem", () => {
     expect(screen.getByRole("link", { name: "Qwen3-4B-Tutor" })).toHaveAttribute("href", "https://huggingface.co/noir1112/Qwen3-4B-Tutor-lora");
   });
 
+  it("links the two Hugging Face Spaces and the marimo-ipynb repository", () => {
+    render(<ToolItem experiment={find("pima-diabetes-mlflow")} />);
+    expect(screen.getByRole("link", { name: "pima-diabetes-mlflow" })).toHaveAttribute("href", "https://huggingface.co/spaces/noir1112/pima-diabetes-mlflow");
+    render(<ToolItem experiment={find("employee-kpi-predictor")} />);
+    expect(screen.getByRole("link", { name: "employee-kpi-predictor" })).toHaveAttribute("href", "https://huggingface.co/spaces/noir1112/employee-kpi-predictor");
+    render(<ToolItem experiment={find("marimo-ipynb")} />);
+    expect(screen.getByRole("link", { name: "marimo-ipynb" })).toHaveAttribute("href", "https://github.com/SubaashNair/marimo-ipynb");
+  });
+
   it("shows private repositories as plain text, labelled private", () => {
     const { container } = render(<ToolItem experiment={find("matomari")} />);
     expect(screen.getByRole("heading", { name: "matomari" })).toBeInTheDocument();
