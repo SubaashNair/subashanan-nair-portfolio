@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ToolItem } from "@/components/experiments/tool-item";
 import { listedExperiments } from "@/content/experiments";
 
-const PREVIEW = ["documentation-mcp-server", "ml-review", "exam-monitor-app", "pima-diabetes-mlflow"];
+const PREVIEW = ["documentation-mcp-server", "ml-review", "exam_monitor_swift", "pima-diabetes-mlflow"];
 
 export function ToolsPreview() {
   const shown = listedExperiments.filter((e) => PREVIEW.includes(e.name));
